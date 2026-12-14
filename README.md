@@ -1,0 +1,30 @@
+# The TRAK project format
+
+An open format for audio projects that keep their own history: lossless audio
+named by its hash, and a signed, hash-chained ledger for the project, every
+channel and every clip, saying what changed, who changed it and in what order.
+It is the format of [TRAK](https://symbia-labs.com), Symbia Labs' recorder, and
+anyone may read or write it.
+
+| | |
+| --- | --- |
+| [`docs/format.md`](docs/format.md) | the specification, version 1.0.0 |
+| [`tools/trak-verify.mjs`](tools/trak-verify.mjs) | a verifier in plain node, no dependencies |
+| [`src/`](src) | `trak-format`, the reference Rust crate: package, ledgers, folding, seals, `.trakz` |
+| [`examples/hello.trak`](examples/hello.trak) | a small project: an imported tone, a loop, a sample and a bounce |
+
+```
+node tools/trak-verify.mjs examples/hello.trak
+cargo test
+```
+
+## In short
+
+- `.trak` is a folder: `trak.json`, `ledger/` (JSON Lines), `assets/<sha256>.flac|.wav`, `recipes/`, `keys/`, and an optional `state/` cache.
+- `.trakz` is the same folder in a stored (uncompressed) zip, for sharing.
+- Every event is chained with sha256 over RFC 8785 canonical JSON and signed with Ed25519.
+- The ledgers are the record: folding them gives the project's state back.
+
+## License
+
+The specification (`docs/format.md`) is CC BY 4.0. The code is Apache-2.0 OR MIT, at your option.

@@ -1,0 +1,18 @@
+{
+  "format": "trak",
+  "version": "1.0.0",
+  "project_id": "p49282e6adbed",
+  "name": "Hello",
+  "rate": 48000,
+  "tempo": 120.0,
+  "meter": [
+    4,
+    4
+  ],
+  "channels": [
+    "ch4b58b3ff3786",
+    "ch74e5af3a4c82"
+  ],
+  "created": "2026-12-14T20:52:39.011Z",
+  "generator": "trak-cli 0.1.0"
+}

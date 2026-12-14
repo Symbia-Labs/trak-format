@@ -1,0 +1,173 @@
+{
+  "project": {
+    "channels": [
+      "ch4b58b3ff3786",
+      "ch74e5af3a4c82"
+    ],
+    "id": "p49282e6adbed",
+    "kind": "project",
+    "meter": [
+      4,
+      4
+    ],
+    "name": "Hello",
+    "rate": 48000,
+    "tempo": 120.0
+  },
+  "channels": [
+    {
+      "color": null,
+      "gain_db": 0.0,
+      "id": "ch4b58b3ff3786",
+      "input": [
+        1
+      ],
+      "kind": "channel",
+      "mute": false,
+      "name": "tone",
+      "pan": 0.0
+    },
+    {
+      "color": null,
+      "gain_db": 0.0,
+      "id": "ch74e5af3a4c82",
+      "input": [
+        3,
+        4
+      ],
+      "kind": "channel",
+      "mute": false,
+      "name": "Hello mix",
+      "pan": 0.0
+    }
+  ],
+  "clips": [
+    {
+      "asset": "966b089363841c6d589ff067d5b2bd3388811890259182986d62ef20f2035353",
+      "asset_channels": 1,
+      "asset_format": "flac24",
+      "asset_frames": 96000,
+      "asset_rate": 48000,
+      "channel": null,
+      "fade_in": 0,
+      "fade_out": 0,
+      "from": "c65a7fcbec3f3",
+      "gain_db": 0.0,
+      "id": "c63145e204796",
+      "kind": "clip",
+      "length": 12000.0,
+      "name": "Pluck",
+      "offset": 0.0,
+      "origin": {
+        "asset_format": "flac24",
+        "bits": 24,
+        "channels": 1,
+        "codec": "wav/pcm",
+        "file_name": "tone.wav",
+        "float": false,
+        "lossless": true,
+        "path": "/private/tmp/claude-501/s/722537408285/scratchpad/tone.wav",
+        "rate": 48000,
+        "sha256": "954144302807fda96c6e5288c23e936de62e23cd52ef04f51168472f661f9848"
+      },
+      "root_note": 57,
+      "source": "sample",
+      "start": 0,
+      "trim_end": 12000.0,
+      "trim_start": 0.0
+    },
+    {
+      "asset": "966b089363841c6d589ff067d5b2bd3388811890259182986d62ef20f2035353",
+      "asset_channels": 1,
+      "asset_format": "flac24",
+      "asset_frames": 96000,
+      "asset_rate": 48000,
+      "channel": "ch4b58b3ff3786",
+      "fade_in": 0,
+      "fade_out": 0,
+      "gain_db": -2.0,
+      "id": "c65a7fcbec3f3",
+      "kind": "clip",
+      "length": 96000.0,
+      "name": "tone",
+      "offset": 0,
+      "origin": {
+        "asset_format": "flac24",
+        "bits": 24,
+        "channels": 1,
+        "codec": "wav/pcm",
+        "file_name": "tone.wav",
+        "float": false,
+        "lossless": true,
+        "path": "/private/tmp/claude-501/s/722537408285/scratchpad/tone.wav",
+        "rate": 48000,
+        "sha256": "954144302807fda96c6e5288c23e936de62e23cd52ef04f51168472f661f9848"
+      },
+      "source": "imported",
+      "start": 0.0
+    },
+    {
+      "asset": "0c10d1a6df29629cfceb86a9111b755ced495eaaf4bd215cd5733045fc9c3fe6",
+      "asset_channels": 2,
+      "asset_format": "wav32f",
+      "asset_frames": 96000,
+      "asset_rate": 48000,
+      "channel": "ch74e5af3a4c82",
+      "derived": {
+        "from": 0,
+        "op": "bounce",
+        "sources": [
+          "c65a7fcbec3f3"
+        ],
+        "to": 96000
+      },
+      "fade_in": 0,
+      "fade_out": 0,
+      "gain_db": 0.0,
+      "id": "c772a2b910954",
+      "kind": "clip",
+      "length": 96000,
+      "name": "Hello mix",
+      "offset": 0,
+      "source": "derived",
+      "start": 0
+    },
+    {
+      "asset": "966b089363841c6d589ff067d5b2bd3388811890259182986d62ef20f2035353",
+      "asset_channels": 1,
+      "asset_format": "flac24",
+      "asset_frames": 96000,
+      "asset_rate": 48000,
+      "bars": 0.5,
+      "beats_per_bar": 4.0,
+      "channel": null,
+      "fade_in": 0,
+      "fade_out": 0,
+      "from": "c65a7fcbec3f3",
+      "gain_db": -2.0,
+      "id": "cf9833a46d10b",
+      "kind": "clip",
+      "length": 192000.0,
+      "loop_count": 4.0,
+      "loop_length": 48000.0,
+      "name": "tone (loop)",
+      "offset": 0,
+      "origin": {
+        "asset_format": "flac24",
+        "bits": 24,
+        "channels": 1,
+        "codec": "wav/pcm",
+        "file_name": "tone.wav",
+        "float": false,
+        "lossless": true,
+        "path": "/private/tmp/claude-501/s/722537408285/scratchpad/tone.wav",
+        "rate": 48000,
+        "sha256": "954144302807fda96c6e5288c23e936de62e23cd52ef04f51168472f661f9848"
+      },
+      "source": "loop",
+      "start": 0,
+      "tempo": 120.0
+    }
+  ],
+  "takes": []
+}
