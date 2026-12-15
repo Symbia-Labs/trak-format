@@ -10,11 +10,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The crate is plain Rust with no platform code, and Trak's CI already builds and tests
+  # it on macOS. GitHub's macOS arm64 runners for public repos could not take the job.
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
