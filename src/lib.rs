@@ -32,7 +32,11 @@ pub use ledger::{canonical, sha256_hex, utc_now, uuid4};
 
 /// The format this crate writes.
 pub const FORMAT: &str = "trak";
+/// The version of the specification (`docs/format.md`) this crate writes to
+/// `trak.json`. The crate's own version in `Cargo.toml` is a separate number
+/// for its Rust API.
 pub const FORMAT_VERSION: &str = "1.0.0";
+/// The newest major format version this crate reads.
 pub const FORMAT_MAJOR: u64 = 1;
 
 /// `trak.json`.
@@ -519,6 +523,11 @@ mod tests {
         assert!(!r.ok);
         let c = r.ledgers.iter().find(|l| l.id == "c1").unwrap();
         assert_eq!(c.verdict.status, "broken");
+    }
+
+    #[test]
+    fn format_major_matches_format_version() {
+        assert_eq!(FORMAT_VERSION.split('.').next().unwrap().parse::<u64>().unwrap(), FORMAT_MAJOR);
     }
 
     #[test]
