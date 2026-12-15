@@ -18,6 +18,13 @@ node tools/trak-verify.mjs examples/hello.trak
 cargo test
 ```
 
+## Versions
+
+The format and the crate carry separate version numbers. The format version
+is the one in `docs/format.md` and in every `trak.json`; it is 1.0.0. The crate
+version in `Cargo.toml` follows the Rust API; `trak-format` 0.1.0 reads and
+writes format 1.0.0. Release tags (`v0.1.0`) name crate versions.
+
 ## In short
 
 - `.trak` is a folder: `trak.json`, `ledger/` (JSON Lines), `assets/<sha256>.flac|.wav`, `recipes/`, `keys/`, and an optional `state/` cache.
