@@ -10,7 +10,7 @@
 //!   ledger/channels/<id>.jsonl one ledger per channel
 //!   ledger/clips/<id>.jsonl    one ledger per clip
 //!   state/project.json         working copy, folded from the ledgers (a cache)
-//!   assets/<sha256>.flac|.wav  immutable audio, named by content hash
+//!   assets/<sha256>.flac|.wav|.mov  immutable audio (and video), named by content hash
 //!   recipes/<id>.json          Play render references for synthesized clips
 //!   keys/<install>.pub         public keys of every install that signed here
 //! ```
@@ -35,7 +35,7 @@ pub const FORMAT: &str = "trak";
 /// The version of the specification (`docs/format.md`) this crate writes to
 /// `trak.json`. The crate's own version in `Cargo.toml` is a separate number
 /// for its Rust API.
-pub const FORMAT_VERSION: &str = "1.0.0";
+pub const FORMAT_VERSION: &str = "1.1.0";
 /// The newest major format version this crate reads.
 pub const FORMAT_MAJOR: u64 = 1;
 
@@ -278,7 +278,7 @@ impl Package {
 
     /// The file holding an asset, whichever extension it has.
     pub fn asset_path(&self, hash: &str) -> Option<PathBuf> {
-        ["flac", "wav"].iter().map(|x| self.root.join("assets").join(format!("{hash}.{x}"))).find(|p| p.exists())
+        ["flac", "wav", "mov", "mp4"].iter().map(|x| self.root.join("assets").join(format!("{hash}.{x}"))).find(|p| p.exists())
     }
 
     /// A scratch folder inside the package, for files on their way to `assets/`.
@@ -374,7 +374,9 @@ impl Package {
         let st = self.fold();
         let mut missing = Vec::new();
         for c in &st.clips {
-            if let Some(h) = c.get("asset").and_then(Value::as_str) {
+            // The sound, and the picture of a clip on a video channel.
+            let video = c.get("video").and_then(|v| v.get("asset"));
+            for h in [c.get("asset"), video].into_iter().flatten().filter_map(Value::as_str) {
                 if self.asset_path(h).is_none() {
                     missing.push(json!({ "clip": c.get("id"), "asset": h }));
                 }
@@ -537,6 +539,27 @@ mod tests {
         p.manifest.version = "2.0.0".into();
         p.write_manifest().unwrap();
         assert!(Package::open(&root).is_err());
+    }
+
+    #[test]
+    fn a_video_clip_needs_its_picture() {
+        let root = tmpdir("video");
+        let (mut p, ident) = build(&root);
+        let src = p.scratch().join("v.mov");
+        std::fs::write(&src, b"....moov not really a movie").unwrap();
+        let vh = p.add_asset_file(&src, "mov").unwrap();
+        assert_eq!(p.asset_path(&vh).unwrap().extension().unwrap(), "mov");
+        let video = json!({ "asset": vh, "container": "mov", "format": "h264", "width": 1920, "height": 1080, "frames": 3, "seconds": 0.1, "offset": -480, "sync": "host_time" });
+        p.clip_event(&ident, "c1", "machine/trak", "trak.clip.sync", json!({ "id": "c1", "set": { "video": video } }), &[]).unwrap();
+        p.write_state().unwrap();
+        let r = p.verify();
+        assert!(r.ok, "{r:?}");
+        // Without the movie the project doesn't verify.
+        let mov = p.asset_path(&vh).unwrap();
+        std::fs::remove_file(&mov).unwrap();
+        let r = p.verify();
+        assert!(!r.ok);
+        assert_eq!(r.missing_assets[0]["asset"], json!(vh));
     }
 
     #[test]
