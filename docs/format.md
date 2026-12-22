@@ -1,11 +1,12 @@
-# The TRAK project format, version 1.0
+# The TRAK project format, version 1.1
 
-Status: open specification, version 1.0.0, December 2026. Symbia Labs.
+Status: open specification, version 1.1.0, December 2026. Symbia Labs.
 License: this document is CC BY 4.0; the reference library (`format/`, the
 `trak-format` crate) and the verifier (`tools/trak-verify.mjs`) are Apache-2.0
 OR MIT. Anyone may read and write the format without asking.
 
 A TRAK project is a folder of plain files: lossless audio named by its hash,
+video beside it where a channel films as it records,
 and append-only JSON Lines ledgers that say what happened to every channel
 and every clip, who did it, and in what order. Each ledger is hash-chained
 and signed, so a reader can tell whether anything was changed after the fact.
@@ -36,6 +37,7 @@ Song.trak/
   ledger/clips/<id>.jsonl      one ledger per clip
   state/project.json           cache: the fold of the ledgers (optional)
   assets/<sha256>.flac|.wav    audio, named by the sha256 of the file's bytes
+  assets/<sha256>.mov|.mp4     video (§4.1), named the same way
   recipes/<id>.json            how a synthesized clip can be rendered again
   keys/<install>.pub           the public key of each install that wrote here
 ```
@@ -49,7 +51,7 @@ gives it back. Assets are immutable; writers SHOULD make them read-only.
 ```json
 {
   "format": "trak",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "project_id": "p2acae4ec0add",
   "name": "T1",
   "rate": 48000,
@@ -86,6 +88,24 @@ and the clip's `origin.lossless` says the source was lossy.
 
 An asset's file name is the lowercase hex sha256 of its bytes plus the
 extension. The same audio imported twice is stored once.
+
+### 4.1 Video
+
+A clip on a video channel (§7) pairs its audio asset with a video asset: a
+QuickTime movie (`.mov`), or MPEG-4 (`.mp4`), holding **one video track and
+no audio track**. The sound of the pair is always the clip's own lossless
+audio asset, so nothing about the audio changes when there is a picture.
+
+| `video.format` | Codec | When |
+| --- | --- | --- |
+| `h264` | H.264 | the default: small files, plays everywhere |
+| `hevc` | H.265 / HEVC | smaller at the same quality |
+| `prores422` | Apple ProRes 422 | for editing and grading: large, visually lossless |
+
+Video is the one place the format holds lossy coding, because cameras and
+editors work that way; a writer SHOULD offer `prores422` for work that needs
+more. A reader that does not show video MUST still play the clip's audio,
+and MAY ignore `video` altogether: a 1.0 reader sees an ordinary audio clip.
 
 ## 5. Ledgers
 
@@ -152,7 +172,7 @@ The class is the part before the slash.
 | --- | --- |
 | project | `trak.project.create`, `.update`, `.tempo`, `.channel_add`, `.channel_remove`, `.channel_order`, `.export`; `trak.take.add`, `trak.take.update` |
 | channel | `trak.channel.create`, `.update`, `.rename`, `.gain`, `.pan`, `.mute`, `.input`, `.delete`, `.clip_add`, `.clip_remove`, `.clip_in`, `.clip_out` |
-| clip | `trak.clip.create`, `.update`, `.move`, `.trim`, `.fade`, `.gain`, `.mute`, `.rename`, `.loop`, `.sample`, `.split`, `.import`, `.consolidate`, `.reverse`, `.normalize`, `.delete` |
+| clip | `trak.clip.create`, `.update`, `.move`, `.trim`, `.fade`, `.gain`, `.mute`, `.rename`, `.loop`, `.sample`, `.split`, `.import`, `.consolidate`, `.reverse`, `.normalize`, `.sync`, `.delete` |
 | every ledger | `trak.ledger.opened`, `trak.ledger.sealed` |
 
 A writer MAY add event types under `trak.`; a reader MUST fold an unknown type
@@ -193,8 +213,20 @@ Positions and lengths are frames at the project rate. A clip plays
 `{id, kind:"project", name, rate, tempo, meter:[beats, unit], channels:[id...]}`
 
 ### Channel
-`{id, kind:"channel", name, input:[1-based device inputs], gain_db, pan:-1..1, mute, color}`
+`{id, kind:"channel", name, input:[1-based device inputs], gain_db, pan:-1..1, mute, color, type?}`
 A mono input list gives a mono channel, two inputs a stereo one.
+
+`type` is `audio` (also when absent) or `video`. A video channel records a
+camera and a sound source as a pair, in the same takes as the audio channels:
+
+| Field | Meaning |
+| --- | --- |
+| `camera` | `{uid, name}`: the capture device, by the platform's unique id |
+| `audio` | `inputs`: the sound comes from `input`, inputs of the audio interface; `mic`: from a capture device of its own, such as the camera's microphone |
+| `mic` | `{uid, name}` when `audio` is `mic`, else null; `input` is then `[]` |
+| `video_codec` | `h264`, `hevc` or `prores422` (§4.1) |
+
+The channel's gain, pan and mute act on its sound as on any channel.
 
 ### Clip
 | Field | Meaning |
@@ -214,8 +246,30 @@ A mono input list gives a mono channel, two inputs a stereo one.
 | `derived` | `{op, sources:[clip ids], from, to}` for bounces and renders |
 | `previous_asset` | after an in-place render (reverse, normalize), the asset it replaced |
 | `origin.take_id` | recorded clips: the take; `origin` also holds the device, inputs, latency compensation and start time |
+| `video` | clips on a video channel: the picture that goes with the sound (below) |
 
 Readers MUST ignore fields they do not know.
+
+#### The `video` of a clip
+
+`{asset, container, format, width, height, frames, dropped, seconds, offset, camera, sync}`
+
+| Field | Meaning |
+| --- | --- |
+| `asset` | sha256 of the video asset |
+| `container`, `format` | `mov` or `mp4`; `h264`, `hevc` or `prores422` |
+| `width`, `height`, `frames`, `seconds` | as recorded; `dropped` counts frames the camera dropped |
+| `offset` | project frames from the start of the clip's **audio asset** to the first video frame; negative when the picture started first |
+| `camera` | the camera's name when it was recorded |
+| `sync` | how `offset` was found: `host_time` (both streams stamped by the host clock), `estimated`, or `manual` |
+
+The picture shown at timeline frame `t` is the video frame at
+`(t - start + offset_clip - video.offset) / rate` seconds into the video
+asset, where `offset_clip` is the clip's own `offset`. Moving, trimming and
+splitting a clip therefore keep picture and sound together. A render that
+writes a new audio asset from the clip's region (§7, `previous_asset`)
+subtracts the old clip `offset` from `video.offset`. `trak.clip.sync` sets
+`video.offset` by hand.
 
 ### Take
 `{id, kind:"take", number, start, length, seconds, clips:[id...], device, rate, keep, notes, started}`
@@ -249,7 +303,7 @@ change. TRAK's `provenance` tool walks this graph; any reader can.
 
 A project **verifies** when every ledger is intact, every `parent_links` entry
 names an event that exists in the project, every asset's hash matches its
-name, every clip's asset is present, and the state cache is missing or
+name, every clip's asset (and video asset) is present, and the state cache is missing or
 matches the fold.
 
 ```
@@ -260,3 +314,8 @@ trak verify Song.trak                        # the reference library
 ## 11. Versioning of this document
 
 1.0.0, December 2026: first publication.
+
+1.1.0, December 2026: video channels. Channel `type`, `camera`, `audio`,
+`mic` and `video_codec`; a clip's `video`; video assets (`.mov`, `.mp4`);
+`trak.clip.sync`. A 1.0 reader reads 1.1 projects, seeing the sound of each
+video clip as an ordinary audio clip.

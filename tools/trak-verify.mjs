@@ -5,7 +5,7 @@
 // Prints one JSON report; exits 0 when every chain, signature, asset and link
 // holds and the state cache matches the ledgers.
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = process.argv[2];
@@ -26,6 +26,18 @@ const canonical = (v) =>
           .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
           .join(",")}}`;
 const sha256 = (b) => createHash("sha256").update(b).digest();
+// A file's sha256 in 1 MiB reads: video assets can be larger than one Buffer.
+function sha256File(path) {
+  const h = createHash("sha256");
+  const buf = Buffer.alloc(1 << 20);
+  const fd = openSync(path, "r");
+  try {
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0; ) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return h.digest();
+}
 const without = (ev, ...keys) => Object.fromEntries(Object.entries(ev).filter(([k]) => !keys.includes(k)));
 const GENESIS = Buffer.alloc(32);
 
@@ -107,10 +119,12 @@ const assetDir = join(dir, "assets");
 for (const f of existsSync(assetDir) ? readdirSync(assetDir).sort() : []) {
   if (f.startsWith(".")) continue;
   const hash = f.replace(/\.[^.]+$/, "");
-  assets.push({ file: f, ok: sha256(readFileSync(join(assetDir, f))).toString("hex") === hash });
+  assets.push({ file: f, ok: sha256File(join(assetDir, f)).toString("hex") === hash });
 }
 const present = new Set(assets.map((a) => a.file.replace(/\.[^.]+$/, "")));
-const missing = [...new Set(Object.values(objects).filter((o) => o.kind === "clip" && o.asset && !present.has(o.asset)).map((o) => o.asset))];
+// Every asset a clip names: its sound, and its picture on a video channel.
+const named = Object.values(objects).filter((o) => o.kind === "clip").flatMap((o) => [o.asset, o.video?.asset]).filter(Boolean);
+const missing = [...new Set(named.filter((h) => !present.has(h)))];
 
 // The state cache, if there is one, must be the fold of the ledgers.
 let state = "missing";
