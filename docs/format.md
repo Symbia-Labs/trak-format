@@ -1,6 +1,6 @@
-# The TRAK project format, version 1.1
+# The TRAK project format, version 1.2
 
-Status: open specification, version 1.1.0, December 2026. Symbia Labs.
+Status: open specification, version 1.2.0, December 2026. Symbia Labs.
 License: this document is CC BY 4.0; the reference library (`format/`, the
 `trak-format` crate) and the verifier (`tools/trak-verify.mjs`) are Apache-2.0
 OR MIT. Anyone may read and write the format without asking.
@@ -11,7 +11,7 @@ and append-only JSON Lines ledgers that say what happened to every channel
 and every clip, who did it, and in what order. Each ledger is hash-chained
 and signed, so a reader can tell whether anything was changed after the fact.
 Nothing in the format needs TRAK: `tools/trak-verify.mjs` checks a whole
-project with node alone, in about 150 lines.
+project with node alone, in about 170 lines.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -51,7 +51,7 @@ gives it back. Assets are immutable; writers SHOULD make them read-only.
 ```json
 {
   "format": "trak",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "project_id": "p2acae4ec0add",
   "name": "T1",
   "rate": 48000,
@@ -189,6 +189,33 @@ sha256 of the canonical fold of this ledger. Writers seal after each take, on
 close, on export and on request. A ledger whose last event is already a seal,
 or whose object was deleted, is not sealed again.
 
+A ledger with its last events removed still has a good chain and good
+signatures, so its own seals cannot show the cut. The **project** ledger's
+seal therefore also names where the other ledgers end:
+
+```json
+"ledgers": {
+  "channels": { "ch1c9d17b0ce02": { "events": 9, "head": "…" } },
+  "clips":    { "c772a2b910954":  { "events": 4, "head": "…" } }
+}
+```
+
+`events` is that ledger's length and `head` its chain value at that length,
+its own seal included. A writer MUST append the project's seal after the
+others, and MUST name every ledger whose end differs from the last one a
+project seal named for it, deleted objects' ledgers included. A kind with
+nothing to name is left out. The project is sealed again whenever there is an
+end to name, even if its own last event is a seal.
+
+A reader MUST check every end that any project seal names, not only the
+latest. The ledger is **cut** when it is absent (`missing`), has fewer events
+than `events` (`short`), or its chain value at `events` is not `head`
+(`different`). Events that no project seal covers are counted and are not an
+error: they were written since the last seal, or by a writer older than 1.2.
+
+This does not show events cut from the end of the project ledger itself. That
+takes a copy of its head kept outside the project.
+
 ## 6. Folding
 
 Folding the ledgers in any order gives the project's state:
@@ -301,7 +328,7 @@ change. TRAK's `provenance` tool walks this graph; any reader can.
 
 ## 10. Checking a project
 
-A project **verifies** when every ledger is intact, every `parent_links` entry
+A project **verifies** when every ledger is intact, no ledger is cut (§5.4), every `parent_links` entry
 names an event that exists in the project, every asset's hash matches its
 name, every clip's asset (and video asset) is present, and the state cache is missing or
 matches the fold.
@@ -319,3 +346,8 @@ trak verify Song.trak                        # the reference library
 `mic` and `video_codec`; a clip's `video`; video assets (`.mov`, `.mp4`);
 `trak.clip.sync`. A 1.0 reader reads 1.1 projects, seeing the sound of each
 video clip as an ordinary audio clip.
+
+1.2.0, December 2026: the project's seals name where every other ledger ends
+(`ledgers`, §5.4), and a reader checks each one. Earlier readers read 1.2
+projects and do not notice a cut. Earlier projects verify as before, with
+their events counted as unsealed until a 1.2 writer seals them.

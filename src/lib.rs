@@ -35,7 +35,7 @@ pub const FORMAT: &str = "trak";
 /// The version of the specification (`docs/format.md`) this crate writes to
 /// `trak.json`. The crate's own version in `Cargo.toml` is a separate number
 /// for its Rust API.
-pub const FORMAT_VERSION: &str = "1.1.0";
+pub const FORMAT_VERSION: &str = "1.2.0";
 /// The newest major format version this crate reads.
 pub const FORMAT_MAJOR: u64 = 1;
 
@@ -292,17 +292,12 @@ impl Package {
 
     /// Append a seal to every ledger still open (a deleted clip's is closed):
     /// the chain head it commits to and the sha256 of what that ledger adds up to.
+    /// The project's seal also names the end of every other ledger that changed
+    /// since a project seal last named it, deleted clips' ledgers included.
     pub fn seal(&mut self, ident: &Identity, actor: &str, reason: &str) -> Result<Vec<Value>, String> {
         let mut out = Vec::new();
-        let pid = self.manifest.project_id.clone();
         // A ledger with nothing new since its last seal is left as it is:
         // sealing it again would only say the same thing twice.
-        if !sealed(&self.project) {
-            let objs = fold_events(self.project.events());
-            let payload = json!({ "reason": reason, "head": self.project.head(), "events": self.project.len(), "state_sha256": sha256_hex(canonical(&json!(objs)).as_bytes()) });
-            self.project_event(ident, actor, ledger::SEALED, payload, &[])?;
-            out.push(json!({ "ledger": "project", "id": pid, "head": self.project.head() }));
-        }
         let chans: Vec<String> = self.channels.keys().cloned().collect();
         for id in chans {
             let l = &self.channels[&id];
@@ -325,12 +320,67 @@ impl Package {
             self.clip_event(ident, &id, actor, ledger::SEALED, payload, &[])?;
             out.push(json!({ "ledger": "clip", "id": id, "head": self.clips[&id].head() }));
         }
+        // The project's seal goes last, so it can name where every other
+        // ledger ends: a ledger cut short afterwards no longer reaches it.
+        let named = named_ends(self.project.events());
+        let mut ends = Map::new();
+        for (kind, map) in [("channels", &self.channels), ("clips", &self.clips)] {
+            let changed: Map<String, Value> = map
+                .iter()
+                .filter(|(id, l)| named.get(&(kind, id.to_string())).is_none_or(|e| (e.events, e.head.as_str()) != (l.len(), l.head())))
+                .map(|(id, l)| (id.clone(), json!({ "events": l.len(), "head": l.head() })))
+                .collect();
+            if !changed.is_empty() {
+                ends.insert(kind.into(), Value::Object(changed));
+            }
+        }
+        if !sealed(&self.project) || !ends.is_empty() {
+            let objs = fold_events(self.project.events());
+            let payload = json!({ "reason": reason, "head": self.project.head(), "events": self.project.len(), "state_sha256": sha256_hex(canonical(&json!(objs)).as_bytes()), "ledgers": ends });
+            self.project_event(ident, actor, ledger::SEALED, payload, &[])?;
+            out.push(json!({ "ledger": "project", "id": self.manifest.project_id, "head": self.project.head() }));
+        }
         Ok(out)
     }
 
+    /// Whether each ledger still reaches every end the project's seals named
+    /// for it, and how many events no project seal covers yet. Read from the
+    /// disk, so a ledger cut while the project is open is seen too.
+    fn check_ends(&self) -> (Vec<Value>, usize) {
+        let project = ledger::read(&self.project.path);
+        let mut files: BTreeMap<(&str, String), Vec<Event>> = BTreeMap::new();
+        for (kind, map) in [("channels", &self.channels), ("clips", &self.clips)] {
+            for (id, l) in map {
+                files.insert((kind, id.clone()), ledger::read(&l.path));
+            }
+        }
+        let mut cut: BTreeMap<(&str, String), Value> = BTreeMap::new();
+        for (kind, id, end) in ends_in(&project) {
+            let found = files.get(&(kind, id.clone())).map(Vec::as_slice).unwrap_or_default();
+            let problem = if found.is_empty() {
+                "missing"
+            } else if found.len() < end.events {
+                "short"
+            } else if end.events == 0 || found[end.events - 1].head() != end.head {
+                "different"
+            } else {
+                continue;
+            };
+            cut.insert((kind, id.clone()), json!({ "ledger": kind.trim_end_matches('s'), "id": id, "problem": problem, "sealed_events": end.events, "events": found.len(), "seal": end.seal }));
+        }
+        let named = named_ends(&project);
+        let mut unsealed = project.len() - project.iter().rposition(|e| e.event_type == ledger::SEALED && e.payload.get("ledgers").is_some()).map_or(0, |i| i + 1);
+        for (key, evs) in &files {
+            unsealed += evs.len().saturating_sub(named.get(key).map_or(0, |e| e.events));
+        }
+        (cut.into_values().collect(), unsealed)
+    }
+
     /// Check every chain and signature, every asset's hash, every link between
-    /// ledgers, and whether the state cache matches the ledgers.
+    /// ledgers, that no ledger ends before a seal says it did, and whether the
+    /// state cache matches the ledgers.
     pub fn verify(&self) -> Report {
+        let (cut, unsealed_events) = self.check_ends();
         let mut ledgers = Vec::new();
         ledgers.push(LedgerReport { ledger: "project".into(), id: self.manifest.project_id.clone(), verdict: ledger::verify(&self.project.path) });
         for (id, l) in &self.channels {
@@ -388,13 +438,42 @@ impl Package {
             Some(c) if c == st => "matches",
             Some(_) => "stale",
         };
-        let ok = ledgers.iter().all(|l| l.verdict.status == "intact") && dangling.is_empty() && assets.iter().all(|a| a["ok"] == true) && missing.is_empty();
-        Report { ok, ledgers, dangling_links: dangling, assets, missing_assets: missing, state: state.into() }
+        let ok = ledgers.iter().all(|l| l.verdict.status == "intact") && cut.is_empty() && dangling.is_empty() && assets.iter().all(|a| a["ok"] == true) && missing.is_empty();
+        Report { ok, ledgers, cut_ledgers: cut, unsealed_events, dangling_links: dangling, assets, missing_assets: missing, state: state.into() }
     }
 }
 
 fn sealed(l: &Ledger) -> bool {
     l.events().last().is_some_and(|e| e.event_type == ledger::SEALED)
+}
+
+/// Where a project seal says another ledger ended.
+struct End {
+    events: usize,
+    head: String,
+    /// the seal's event id
+    seal: String,
+}
+
+/// Every end the project's seals name, oldest first: `channels` or `clips`, the
+/// ledger's id, and the end.
+fn ends_in(project: &[Event]) -> Vec<(&'static str, String, End)> {
+    let mut out = Vec::new();
+    for ev in project.iter().filter(|e| e.event_type == ledger::SEALED) {
+        for kind in ["channels", "clips"] {
+            let Some(map) = ev.payload["ledgers"][kind].as_object() else { continue };
+            for (id, e) in map {
+                let end = End { events: e["events"].as_u64().unwrap_or(0) as usize, head: e["head"].as_str().unwrap_or_default().to_string(), seal: ev.event_id.clone() };
+                out.push((kind, id.clone(), end));
+            }
+        }
+    }
+    out
+}
+
+/// The latest end named for each ledger.
+fn named_ends(project: &[Event]) -> BTreeMap<(&'static str, String), End> {
+    ends_in(project).into_iter().map(|(kind, id, end)| ((kind, id), end)).collect()
 }
 
 fn closed(l: &Ledger) -> bool {
@@ -413,6 +492,12 @@ pub struct LedgerReport {
 pub struct Report {
     pub ok: bool,
     pub ledgers: Vec<LedgerReport>,
+    /// ledgers that end before a project seal says they did, are gone, or hold
+    /// something else there
+    pub cut_ledgers: Vec<Value>,
+    /// events no project seal covers: written since the last one, or by a
+    /// writer older than format 1.2 (not an error)
+    pub unsealed_events: usize,
     pub dangling_links: Vec<Value>,
     pub assets: Vec<Value>,
     pub missing_assets: Vec<Value>,
@@ -530,6 +615,77 @@ mod tests {
     #[test]
     fn format_major_matches_format_version() {
         assert_eq!(FORMAT_VERSION.split('.').next().unwrap().parse::<u64>().unwrap(), FORMAT_MAJOR);
+    }
+
+    fn drop_last_lines(path: &Path, n: usize) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        std::fs::write(path, lines[..lines.len() - n].join("\n") + "\n").unwrap();
+    }
+
+    #[test]
+    fn a_ledger_cut_short_after_a_seal_is_caught() {
+        let root = tmpdir("cut");
+        let (mut p, ident) = build(&root);
+        p.seal(&ident, "machine/trak", "take").unwrap();
+        // A second take's worth of work, sealed again, then a third edit.
+        p.clip_event(&ident, "c1", "human/hand", "trak.clip.gain", json!({ "id": "c1", "set": { "gain_db": -3.0 } }), &[]).unwrap();
+        p.seal(&ident, "machine/trak", "take").unwrap();
+        p.write_state().unwrap();
+        let r = p.verify();
+        assert!(r.ok, "{r:?}");
+        assert_eq!(r.unsealed_events, 0);
+
+        // The clip's gain change and its seal go. The chain that is left still
+        // holds, and so does every signature.
+        let lp = root.join("ledger/clips/c1.jsonl");
+        drop_last_lines(&lp, 2);
+        // The open package sees it on disk, and so does a fresh one.
+        assert!(!p.verify().ok);
+        let r = Package::open(&root).unwrap().verify();
+        assert!(!r.ok);
+        assert!(r.ledgers.iter().all(|l| l.verdict.status == "intact"));
+        assert_eq!(r.cut_ledgers.len(), 1);
+        assert_eq!(r.cut_ledgers[0]["id"], "c1");
+        assert_eq!(r.cut_ledgers[0]["problem"], "short");
+
+        // Rewritten with this install's own key, to the same length.
+        let mut l = Ledger::open(lp.clone());
+        for _ in 0..2 {
+            l.append(&ident, "human/hand", "trak.clip.gain", json!({ "id": "c1", "set": { "gain_db": 0.0 } }), Value::Null, &[]).unwrap();
+        }
+        let r = Package::open(&root).unwrap().verify();
+        assert_eq!(r.cut_ledgers[0]["problem"], "different", "{r:?}");
+
+        // And gone altogether.
+        std::fs::remove_file(&lp).unwrap();
+        let r = Package::open(&root).unwrap().verify();
+        assert_eq!(r.cut_ledgers[0]["problem"], "missing");
+        assert!(!r.ok);
+    }
+
+    #[test]
+    fn a_seal_names_only_what_changed_and_covers_deleted_clips() {
+        let root = tmpdir("ends");
+        let (mut p, ident) = build(&root);
+        p.seal(&ident, "machine/trak", "take").unwrap();
+        let first = p.project.events().last().unwrap().payload["ledgers"].clone();
+        assert_eq!(first["channels"]["ch1"]["events"], p.channels["ch1"].len());
+        assert_eq!(first["clips"]["c1"]["head"], p.clips["c1"].head());
+        // Nothing new: nothing sealed.
+        let n = p.project.len();
+        assert!(p.seal(&ident, "machine/trak", "close").unwrap().is_empty());
+        assert_eq!(p.project.len(), n);
+        // Only the clip changes, and only it is named. Its deletion counts.
+        p.clip_event(&ident, "c1", "human/hand", "trak.clip.delete", json!({ "id": "c1" }), &[]).unwrap();
+        assert_eq!(p.verify().unsealed_events, 1);
+        p.seal(&ident, "machine/trak", "close").unwrap();
+        let second = p.project.events().last().unwrap().payload["ledgers"].clone();
+        assert!(second.get("channels").is_none());
+        assert_eq!(p.verify().unsealed_events, 0);
+        // Undoing the deletion by cutting it off is caught.
+        drop_last_lines(&root.join("ledger/clips/c1.jsonl"), 1);
+        assert!(!Package::open(&root).unwrap().verify().ok);
     }
 
     #[test]
