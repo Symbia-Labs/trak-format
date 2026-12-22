@@ -93,6 +93,7 @@ const manifest = JSON.parse(readFileSync(join(dir, "trak.json"), "utf8"));
 const ledgers = [];
 const eventIds = new Set();
 const allEvents = [];
+const otherLedgers = new Map();
 const add = (kind, id, file) => {
   const { events, report } = checkLedger(file);
   ledgers.push({ ledger: kind, id, ...report });
@@ -108,9 +109,32 @@ for (const kind of ["channels", "clips"]) {
   const d = join(dir, "ledger", kind);
   if (!existsSync(d)) continue;
   for (const f of readdirSync(d).filter((f) => f.endsWith(".jsonl")).sort()) {
-    fold(add(kind.slice(0, -1), f.slice(0, -6), join(d, f)), objects);
+    const events = add(kind.slice(0, -1), f.slice(0, -6), join(d, f));
+    otherLedgers.set(`${kind.slice(0, -1)}/${f.slice(0, -6)}`, events);
+    fold(events, objects);
   }
 }
+
+// Every end a project seal names must still be there: a ledger cut short keeps
+// a good chain and good signatures, and no longer reaches the seal's head.
+const cutLedgers = new Map();
+const latestEnd = new Map();
+let lastNaming = 0;
+projectEvents.forEach((ev, i) => {
+  if (ev.event_type !== "trak.ledger.sealed" || !ev.payload?.ledgers) return;
+  lastNaming = i + 1;
+  for (const kind of ["channels", "clips"]) {
+    for (const [id, end] of Object.entries(ev.payload.ledgers[kind] ?? {})) {
+      const name = `${kind.slice(0, -1)}/${id}`;
+      const found = otherLedgers.get(name) ?? [];
+      const problem = !found.length ? "missing" : found.length < end.events ? "short" : found[end.events - 1]?.checksum !== `sha256:${end.head}` ? "different" : null;
+      if (problem) cutLedgers.set(name, { ledger: kind.slice(0, -1), id, problem, sealed_events: end.events, events: found.length, seal: ev.event_id });
+      latestEnd.set(name, end.events);
+    }
+  }
+});
+let unsealed = projectEvents.length - lastNaming;
+for (const [name, events] of otherLedgers) unsealed += Math.max(0, events.length - (latestEnd.get(name) ?? 0));
 
 const dangling = allEvents.flatMap((e) => (e.parent_links ?? []).filter((l) => l && !eventIds.has(l)).map((l) => ({ event: e.event_id, link: l })));
 
@@ -141,6 +165,6 @@ if (existsSync(statePath)) {
   state = same ? "matches" : "stale";
 }
 
-const ok = ledgers.every((l) => l.status === "intact") && !dangling.length && assets.every((a) => a.ok) && !missing.length && state !== "stale";
-console.log(JSON.stringify({ ok, format: `${manifest.format} ${manifest.version}`, ledgers: ledgers.length, not_intact: ledgers.filter((l) => l.status !== "intact"), dangling_links: dangling, assets: assets.length, bad_assets: assets.filter((a) => !a.ok), missing_assets: missing, state }, null, 2));
+const ok = ledgers.every((l) => l.status === "intact") && !cutLedgers.size && !dangling.length && assets.every((a) => a.ok) && !missing.length && state !== "stale";
+console.log(JSON.stringify({ ok, format: `${manifest.format} ${manifest.version}`, ledgers: ledgers.length, not_intact: ledgers.filter((l) => l.status !== "intact"), cut_ledgers: [...cutLedgers.values()], unsealed_events: unsealed, dangling_links: dangling, assets: assets.length, bad_assets: assets.filter((a) => !a.ok), missing_assets: missing, state }, null, 2));
 process.exit(ok ? 0 : 1);
