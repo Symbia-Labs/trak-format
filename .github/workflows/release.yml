@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: The tag matches the version
         run: |
@@ -21,7 +21,8 @@ jobs:
           echo "tag $tag, Cargo.toml $cargo"
           test "$tag" = "$cargo"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the pinned Rust
+        run: rustup toolchain install
 
       - name: Test
         run: |
