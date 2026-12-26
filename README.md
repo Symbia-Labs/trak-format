@@ -3,7 +3,7 @@
 An open format for audio projects that keep their own history: lossless audio
 named by its hash, and a signed, hash-chained ledger for the project, every
 channel and every clip, saying what changed, who changed it and in what order.
-It is the format of TRAK, Symbia Labs' recorder, and
+It is the format of [TRAK](https://www.symbia-labs.com/trak/), Symbia Labs' recorder, and
 anyone may read or write it.
 
 | | |
