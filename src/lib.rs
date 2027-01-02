@@ -35,7 +35,7 @@ pub const FORMAT: &str = "trak";
 /// The version of the specification (`docs/format.md`) this crate writes to
 /// `trak.json`. The crate's own version in `Cargo.toml` is a separate number
 /// for its Rust API.
-pub const FORMAT_VERSION: &str = "1.2.0";
+pub const FORMAT_VERSION: &str = "1.3.0";
 /// The newest major format version this crate reads.
 pub const FORMAT_MAJOR: u64 = 1;
 

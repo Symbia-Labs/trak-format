@@ -1,6 +1,6 @@
-# The TRAK project format, version 1.2
+# The TRAK project format, version 1.3
 
-Status: open specification, version 1.2.0, December 2026. Symbia Labs.
+Status: open specification, version 1.3.0, December 2026. Symbia Labs.
 License: this document is CC BY 4.0; the reference library (`format/`, the
 `trak-format` crate) and the verifier (`tools/trak-verify.mjs`) are Apache-2.0
 OR MIT. Anyone may read and write the format without asking.
@@ -51,7 +51,7 @@ gives it back. Assets are immutable; writers SHOULD make them read-only.
 ```json
 {
   "format": "trak",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "project_id": "p2acae4ec0add",
   "name": "T1",
   "rate": 48000,
@@ -162,7 +162,7 @@ says (an MCP client names itself), nor that the change was a good one.
 | `machine/api:<client>` | machine | the HTTP API or the CLI, by `X-Trak-Client` or User-Agent |
 | `machine/import` | machine | audio taken in from a file, a sample library or a render |
 | `machine/external` | machine | a change found on disk that no event recorded |
-| `machine/trak` | machine | the ledger's own opened and sealed events |
+| `machine/trak` | machine | the ledger's own opened and sealed events, and the measurements TRAK makes after a take (§5.5) |
 
 The class is the part before the slash.
 
@@ -172,7 +172,7 @@ The class is the part before the slash.
 | --- | --- |
 | project | `trak.project.create`, `.update`, `.tempo`, `.channel_add`, `.channel_remove`, `.channel_order`, `.export`; `trak.take.add`, `trak.take.update` |
 | channel | `trak.channel.create`, `.update`, `.rename`, `.gain`, `.pan`, `.mute`, `.input`, `.delete`, `.clip_add`, `.clip_remove`, `.clip_in`, `.clip_out` |
-| clip | `trak.clip.create`, `.update`, `.move`, `.trim`, `.fade`, `.gain`, `.mute`, `.rename`, `.loop`, `.sample`, `.split`, `.import`, `.consolidate`, `.reverse`, `.normalize`, `.sync`, `.delete` |
+| clip | `trak.clip.create`, `.update`, `.move`, `.trim`, `.fade`, `.gain`, `.mute`, `.rename`, `.loop`, `.sample`, `.split`, `.import`, `.consolidate`, `.reverse`, `.normalize`, `.sync`, `.measure`, `.delete` |
 | every ledger | `trak.ledger.opened`, `trak.ledger.sealed` |
 
 A writer MAY add event types under `trak.`; a reader MUST fold an unknown type
@@ -185,8 +185,8 @@ new one, each linking the clip ledger's event in `parent_links`.
 `trak.ledger.sealed` commits to what came before:
 `{reason, head, events, state_sha256}`, where `head` is the chain value before
 the seal, `events` the count of events before it, and `state_sha256` the
-sha256 of the canonical fold of this ledger. Writers seal after each take, on
-close, on export and on request. A ledger whose last event is already a seal,
+sha256 of the canonical fold of this ledger. Writers seal after each take, after
+measuring, on close, on export and on request. A ledger whose last event is already a seal,
 or whose object was deleted, is not sealed again.
 
 A ledger with its last events removed still has a good chain and good
@@ -215,6 +215,38 @@ error: they were written since the last seal, or by a writer older than 1.2.
 
 This does not show events cut from the end of the project ledger itself. That
 takes a copy of its head kept outside the project.
+
+### 5.5 Measurements
+
+`trak.clip.measure` keeps what a program measured in a clip's recording. Its
+payload is `{id, measurement}`, with no `value` or `set`, so folding it changes
+nothing. Measuring again appends another; the newest one is the current one.
+
+A measurement describes the **whole asset** it names, not the clip: trims,
+gain, fades and loops play no part, and positions count the asset's own
+frames. After the clip is rendered to a new asset (`previous_asset`, §7) its
+earlier measurements still describe the asset they name.
+
+| Field | Holds |
+| --- | --- |
+| `asset`, `rate`, `channels`, `frames` | the asset's sha256, and what was decoded from it |
+| `code` | `{name, version, commit, sha256, generator}`: the measuring library, the commit it came from, a sha256 that fixes its source files, and the program that ran it. TRAK's `sha256` is that of `vendor/audio-measure/SHA256SUMS` |
+| `settings`, `settings_sha256` | every threshold used, and the sha256 of its canonical form (§5.1) |
+| `integrated_lufs`, `range_lu` | EBU R128 loudness and loudness range |
+| `true_peak_dbtp`, `sample_peak_dbfs` | the highest peak of any channel |
+| `bands_db` | RMS level of each octave band in `settings.band_hz`, of the channels' average |
+| `stereo` | `{width, bass_width, correlation, balance_db}`; null unless there are two channels with sound |
+| `by_channel` | one per channel: `{clipped, clipped_samples, clips, gaps_inside, gaps_at_edges, gaps, floor_dbfs, loud_dbfs}` |
+
+`clips` lists `{start, samples, peak_dbfs}` and `gaps` lists `{start, samples,
+edge}`, the first `settings.listed` of each; the counts cover all. A gap is a
+run of exact zeros. Levels are rounded to 0.01, since machines differ in the
+last digits of the arithmetic. A value that doesn't exist, such as the loudness
+of silence, is null: JSON has no infinity. A writer MAY leave fields out or add
+others, and a reader MUST NOT take a missing or null value for zero.
+
+A dropout that left no zeros behind can't be found this way. A take's `lost`
+(§7) says what the recorder itself dropped.
 
 ## 6. Folding
 
@@ -299,7 +331,14 @@ subtracts the old clip `offset` from `video.offset`. `trak.clip.sync` sets
 `video.offset` by hand.
 
 ### Take
-`{id, kind:"take", number, start, length, seconds, clips:[id...], device, rate, keep, notes, started}`
+`{id, kind:"take", number, start, length, seconds, clips:[id...], device, rate, keep, notes, started, lost?}`
+
+`lost` is `{frames, blocks}`: sound the recorder dropped from the interface's
+inputs because it fell behind, in frames of the take, and in how many blocks.
+Nothing marks the place: the sound after a dropped block follows straight on
+from the sound before it, so it sits too early by that much. Zeros mean the
+recorder dropped nothing, not that the device or the driver didn't. Absent
+means it wasn't counted.
 
 ## 8. Recipes
 
@@ -351,3 +390,7 @@ video clip as an ordinary audio clip.
 (`ledgers`, §5.4), and a reader checks each one. Earlier readers read 1.2
 projects and do not notice a cut. Earlier projects verify as before, with
 their events counted as unsealed until a 1.2 writer seals them.
+
+1.3.0, December 2026: measurements (`trak.clip.measure`, §5.5) and a take's
+`lost` (§7). Earlier readers read 1.3 projects, and earlier projects have
+neither.
